@@ -179,7 +179,10 @@ def convert_data(source: Path, destination: Path, src_ext: str, dst_ext: str) ->
                     result[child.tag] = value
             text_value = (node.text or "").strip()
             if text_value:
-                result["#text"] = text_value
+                if result:
+                    result["#text"] = text_value
+                else:
+                    return text_value
             return result or text_value
 
         payload = {root.tag: element_to_value(root)}
@@ -402,6 +405,8 @@ async def convert(file: UploadFile = File(...), target_format: str = Form(...)):
             output = await asyncio.to_thread(convert_with_engine, source, output_dir, src_ext, dst_ext)
         except RuntimeError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except (ValueError, yaml.YAMLError, ET.ParseError, csv.Error) as exc:
+            raise HTTPException(status_code=422, detail=f"Invalid input data: {exc}") from exc
 
         if not output.exists() or not output.is_file():
             raise HTTPException(status_code=500, detail="The conversion engine did not create an output file.")
