@@ -22,7 +22,7 @@ const imageExt=new Set(["png","jpg","jpeg","bmp","gif","webp","avif","svg"]);
 const textExt=new Set(["txt","md","markdown","html","htm","json","jsonl","ndjson","csv","tsv","xml"]);
 const imageTargets=new Set(["png","jpg","jpeg","webp"]);
 const mime={txt:"text/plain;charset=utf-8",html:"text/html;charset=utf-8",htm:"text/html;charset=utf-8",json:"application/json;charset=utf-8",csv:"text/csv;charset=utf-8",tsv:"text/tab-separated-values;charset=utf-8",xml:"application/xml;charset=utf-8",png:"image/png",jpg:"image/jpeg",jpeg:"image/jpeg",webp:"image/webp",md:"text/markdown;charset=utf-8"};
-let queue=[],target="pdf",category="All",busy=false,api=localStorage.getItem("omniconvert-api")||"";
+let queue=[],target="pdf",category="All",busy=false,api=localStorage.getItem("omniconvert-api")||"",apiOnline=false;
 function ext(name){const i=name.lastIndexOf(".");return i>0?name.slice(i+1).toLowerCase():"";}
 function base(name){const i=name.lastIndexOf(".");return i>0?name.slice(0,i):name;}
 function groupOf(e){return Object.keys(groups).find((g)=>groups[g].split(/\s+/).includes(e))||"Other";}
@@ -32,11 +32,12 @@ function size(n){if(n<1000)return n+" B";const u=["KB","MB","GB"];let i=-1;do{n/
 function toast(t,type){const n=$("#toast");n.textContent=t;n.className="toast show "+(type||"info");clearTimeout(toast.timer);toast.timer=setTimeout(()=>n.classList.remove("show"),3500);}
 function engineBadge(state,text){$("#apiBadge").className="api-badge "+state;$("#apiStateText").textContent=state==="online"?"Engine connected":state==="checking"?"Checking engine":"Browser mode";$("#engineDetail").textContent=text;}
 function localSupports(from,to){if(from===to)return true;if(imageExt.has(from)&&imageTargets.has(to))return true;if(textExt.has(from)&&["txt","json","csv","tsv","xml","html"].includes(to))return true;return false;}
-async function ping(url){
- if(!url){apiOnline=false;engineBadge("offline","Browser conversions ready. Advanced conversion server is not connected.");draw();return null;}
- engineBadge("checking","Checking conversion engine…");
- try{const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),9000);const r=await fetch(url+"/api/health",{signal:controller.signal});clearTimeout(timer);if(!r.ok)throw Error("HTTP "+r.status);const data=await r.json();apiOnline=true;engineBadge("online",(data.available_engine_count||0)+" engines detected.");draw();return data;}
- catch(e){apiOnline=false;engineBadge("offline","Server unavailable: "+e.message+". Browser conversions are still ready.");draw();return null;}
+async function ping(url,activate){
+ if(typeof activate==="undefined")activate=url===api;
+ if(!url){if(activate){apiOnline=false;engineBadge("offline","Browser conversions ready. Advanced conversion server is not connected.");draw();}return null;}
+ if(activate)engineBadge("checking","Checking conversion engine…");
+ try{const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),9000);const r=await fetch(url+"/api/health",{signal:controller.signal});clearTimeout(timer);if(!r.ok)throw Error("HTTP "+r.status);const data=await r.json();if(activate){apiOnline=true;engineBadge("online",(data.available_engine_count||0)+" engines detected.");draw();}return data;}
+ catch(e){if(activate){apiOnline=false;engineBadge("offline","Server unavailable: "+e.message+". Browser conversions are still ready.");draw();}return null;}
 }
 function progress(done,total){$("#progress").style.width=(total?Math.round(done/total*100):0)+"%";$("#progressLabel").textContent=total?Math.round(done/total*100)+"% complete":"Waiting for files";}
 function drawQuick(){const g=groupOf(queue.length?queue[0].ext:"pdf");$("#quickFormats").innerHTML=(quick[g]||quick.Documents).split(/\s+/).map((x)=>'<button class="format-chip '+(x===target?"selected":"")+'" data-quick="'+x+'">'+x.toUpperCase()+"</button>").join("");}
@@ -47,7 +48,7 @@ function draw(){
  $("#fileCount").textContent=queue.length+(queue.length===1?" file":" files");
  $("#clear").disabled=!queue.length||busy;$("#addMore").disabled=busy;$("#convert").disabled=!queue.length||busy||blocked;
  $("#convert").textContent=busy?"Converting…":blocked?"Connect engine to convert":"Convert "+queue.length+(queue.length===1?" file":" files");
- $("#convertCaption").textContent=blocked?"This format pair needs the advanced server. Connect it with the Engine button.":needsServer?"Advanced engine connected. Your files will be sent to that server for conversion.":"This selected conversion can run in your browser.";
+ $("#convertCaption").textContent=!queue.length?"Choose files to see which conversion engines are required.":blocked?"This format pair needs the advanced server. Connect it with the Engine button.":needsServer?"Advanced engine connected. Your files will be sent to that server for conversion.":"This selected conversion can run in your browser.";
  $("#targetLabel").textContent=target.toUpperCase();
  $("#targetDetail").textContent=!queue.length?"Choose a file to begin.":blocked?"The selected format needs the advanced conversion server.":queue.length+" file(s) will be converted to ."+target;
  drawQuick();
@@ -121,8 +122,8 @@ $("#engineButton").addEventListener("click",()=>{$("#apiUrl").value=api;$("#engi
 $("#modalClose").addEventListener("click",closeModal);
 $("#modalCancel").addEventListener("click",closeModal);
 $("#modal").addEventListener("click",(e)=>{if(e.target===$("#modal"))closeModal();});
-$("#testEngine").addEventListener("click",async()=>{const url=$("#apiUrl").value.trim().replace(/\/+$/,"");if(!/^https?:\/\//i.test(url)){$("#engineStatus").textContent="Enter a complete http:// or https:// URL.";$("#engineStatus").className="engine-status error";return;}$("#testEngine").disabled=true;const r=await ping(url);$("#engineStatus").textContent=r?"Connected. "+(r.available_engine_count||0)+" engine(s) detected.":"Connection failed. Check URL and CORS settings.";$("#engineStatus").className="engine-status "+(r?"success":"error");$("#testEngine").disabled=false;});
-$("#saveEngine").addEventListener("click",async()=>{const url=$("#apiUrl").value.trim().replace(/\/+$/,"");if(url&&!/^https?:\/\//i.test(url)){$("#engineStatus").textContent="Enter a complete http:// or https:// URL.";$("#engineStatus").className="engine-status error";return;}api=url;if(api)localStorage.setItem("omniconvert-api",api);else localStorage.removeItem("omniconvert-api");const r=await ping(api);closeModal();toast(api?(r?"Conversion engine connected.":"URL saved, but the server did not respond."):"Advanced engine disconnected.",r?"success":"warning");});
+$("#testEngine").addEventListener("click",async()=>{const url=$("#apiUrl").value.trim().replace(/\/+$/,"");if(!/^https?:\/\//i.test(url)){$("#engineStatus").textContent="Enter a complete http:// or https:// URL.";$("#engineStatus").className="engine-status error";return;}$("#testEngine").disabled=true;const r=await ping(url,url===api);$("#engineStatus").textContent=r?"Connected. "+(r.available_engine_count||0)+" engine(s) detected.":"Connection failed. Check URL and CORS settings.";$("#engineStatus").className="engine-status "+(r?"success":"error");$("#testEngine").disabled=false;});
+$("#saveEngine").addEventListener("click",async()=>{const url=$("#apiUrl").value.trim().replace(/\/+$/,"");if(url&&!/^https?:\/\//i.test(url)){$("#engineStatus").textContent="Enter a complete http:// or https:// URL.";$("#engineStatus").className="engine-status error";return;}api=url;if(api)localStorage.setItem("omniconvert-api",api);else localStorage.removeItem("omniconvert-api");const r=await ping(api,true);closeModal();toast(api?(r?"Conversion engine connected.":"URL saved, but the server did not respond."):"Advanced engine disconnected.",r?"success":"warning");});
 $("#year").textContent=new Date().getFullYear();$("#formatTotal").textContent=allExt.length+"+";
-tabs();formats();draw();progress(0,0);ping(api);
+tabs();formats();draw();progress(0,0);ping(api,true);
 })();
