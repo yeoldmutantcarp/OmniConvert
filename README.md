@@ -49,3 +49,8 @@ API documentation: `/api/docs`
 - `CONVERSION_TIMEOUT_SECONDS`: per-conversion process timeout (default: 180 seconds).
 
 Use hosting-level resource limits, request-rate limits and abuse monitoring before making a conversion server public. This project does not promise compatibility with every file format or every pair of formats.
+
+
+## Publishing status
+
+The static site is published from the repository root by the GitHub Actions workflow in `.github/workflows/pages.yml`.
