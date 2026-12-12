@@ -61,7 +61,7 @@ app.add_middleware(
 
 
 def safe_filename(value: str) -> str:
-    base = Path((value or "upload.bin").replace("\\\\", "/")).name
+    base = Path((value or "upload.bin").replace("\\", "/")).name
     cleaned = "".join(ch for ch in base if ch.isalnum() or ch in "._- ")
     cleaned = cleaned.strip(" .")
     return cleaned[:140] or "upload.bin"
