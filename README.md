@@ -1,56 +1,47 @@
 # OmniConvert
 
-**OmniConvert is a standalone, browser-first file conversion workspace.** This repository is separate from Utility Hub.
+**OmniConvert is a standalone, browser-first file conversion workspace.** It is separate from Utility Hub.
 
 ## Live site
 
-Once GitHub Pages is enabled with **GitHub Actions** as the source:
-
-- https://yeoldmutantcarp.github.io/OmniConvert/
-
-The site files live at the repository root. The included workflow publishes the static frontend after pushes to `main`.
+https://yeoldmutantcarp.github.io/OmniConvert/
 
 ## Features
 
-- Drag-and-drop upload and multi-file queue.
-- Searchable format picker covering **353 listed extensions** across 11 groups.
-- Per-file conversion status and downloadable outputs.
-- Browser-side raster image conversion to PNG, JPEG and WebP, plus a small set of text/data conversions.
-- Optional API connection for advanced server-side conversions.
-- Separate `tools.html` page with additional text, data, unit, colour, date, number and image utilities.
-- No account required by the static frontend.
+- Modern responsive conversion workspace with drag-and-drop and a batch queue.
+- Searchable catalogue of **354 listed extensions** in 11 groups.
+- Browser-side conversion for common raster images, CSV, TSV, JSON, JSONL/NDJSON, XML, HTML and text pairs.
+- Per-file progress, error explanations and individual downloads.
+- Optional Python API for formats that need native conversion engines.
+- Extra text, data, unit, colour, date, number and image tools on the extra-tools page.
+- No account required.
 
-## Important compatibility note
+## Browser conversions
 
-A format appearing in the picker does **not** mean every conversion involving that format is supported. Actual compatibility depends on the file's contents, whether the selected conversion engine can read and write both formats, and which codecs are installed. The browser handles only a limited set directly. Most audio, video, Office, ebook, archive, font, CAD and specialist conversions require the API server.
+These run locally in the browser. Supported pairs include raster images to PNG/JPEG/WebP; CSV/TSV to JSON; JSON arrays to CSV/TSV; JSONL/NDJSON to JSON; XML to JSON/text; JSON to XML; HTML to text; and text/data formats to plain text or HTML. Matching input/output extensions are copied without re-encoding.
 
-GitHub Pages serves static files only; it does not run the Python conversion API. The API source and Dockerfile are in `server/`. The API has **not been automatically hosted** by publishing this repository.
+The format catalogue is deliberately broader than the browser engine. A format appearing in the picker does **not** mean every conversion involving it is supported.
 
-## Run the API locally
+## Advanced conversion API
 
-From the repository root:
+GitHub Pages serves static files and does not execute the Python API. The optional server source and Dockerfile are in the server folder. The API has not been hosted automatically as part of publishing the website.
 
-```sh
-cd server
-docker build -t omniconvert-api .
-docker run --rm -p 8080:8080 -e ALLOWED_ORIGINS=https://yeoldmutantcarp.github.io omniconvert-api
-```
+To run it locally:
 
-Then open OmniConvert, select **Engine**, enter `http://localhost:8080` (when using the site locally) or your deployed HTTPS API URL, select **Test connection**, and save it.
+    cd server
+    docker build -t omniconvert-api .
+    docker run --rm -p 8080:8080 -e ALLOWED_ORIGINS=https://yeoldmutantcarp.github.io omniconvert-api
 
-Health endpoint: `/api/health`  
-Format information: `/api/formats`  
-API documentation: `/api/docs`
+Then open Engine on the website and connect http://localhost:8080 while testing locally, or the public HTTPS URL of a deployed API.
 
-## API configuration
+- Health: /api/health
+- Formats: /api/formats
+- API docs: /api/docs
 
-- `ALLOWED_ORIGINS`: comma-separated list of allowed browser origins. The default includes the GitHub Pages origin.
-- `MAX_UPLOAD_MB`: upload size limit (default: 100 MB).
-- `CONVERSION_TIMEOUT_SECONDS`: per-conversion process timeout (default: 180 seconds).
+### Environment settings
 
-Use hosting-level resource limits, request-rate limits and abuse monitoring before making a conversion server public. This project does not promise compatibility with every file format or every pair of formats.
+- ALLOWED_ORIGINS: comma-separated browser origins; the default includes this GitHub Pages site.
+- MAX_UPLOAD_MB: upload size limit (default 100).
+- CONVERSION_TIMEOUT_SECONDS: per-conversion process timeout (default 180).
 
-
-## Publishing status
-
-The static site is published from the repository root by the GitHub Actions workflow in `.github/workflows/pages.yml`.
+Public deployments should add rate limits, resource limits and abuse monitoring. Real compatibility depends on source/target support in the installed tools and the contents of each file. No converter supports every possible format pair.
