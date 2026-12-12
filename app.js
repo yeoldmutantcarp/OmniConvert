@@ -31,19 +31,25 @@ function esc(v){return String(v).replace(/[&<>"']/g,(c)=>({"&":"&amp;","<":"&lt;
 function size(n){if(n<1000)return n+" B";const u=["KB","MB","GB"];let i=-1;do{n/=1000;i++;}while(n>=1000&&i<2);return n.toFixed(1)+" "+u[i];}
 function toast(t,type){const n=$("#toast");n.textContent=t;n.className="toast show "+(type||"info");clearTimeout(toast.timer);toast.timer=setTimeout(()=>n.classList.remove("show"),3500);}
 function engineBadge(state,text){$("#apiBadge").className="api-badge "+state;$("#apiStateText").textContent=state==="online"?"Engine connected":state==="checking"?"Checking engine":"Browser mode";$("#engineDetail").textContent=text;}
+function localSupports(from,to){if(from===to)return true;if(imageExt.has(from)&&imageTargets.has(to))return true;if(textExt.has(from)&&["txt","json","csv","tsv","xml","html"].includes(to))return true;return false;}
 async function ping(url){
- if(!url){engineBadge("offline","Browser conversions ready. Advanced conversion server is not connected.");return null;}
+ if(!url){apiOnline=false;engineBadge("offline","Browser conversions ready. Advanced conversion server is not connected.");draw();return null;}
  engineBadge("checking","Checking conversion engine…");
- try{const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),9000);const r=await fetch(url+"/api/health",{signal:controller.signal});clearTimeout(timer);if(!r.ok)throw Error("HTTP "+r.status);const data=await r.json();engineBadge("online",(data.available_engine_count||0)+" engines detected.");return data;}
- catch(e){engineBadge("offline","Server unavailable: "+e.message+". Browser conversions are still ready.");return null;}
+ try{const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),9000);const r=await fetch(url+"/api/health",{signal:controller.signal});clearTimeout(timer);if(!r.ok)throw Error("HTTP "+r.status);const data=await r.json();apiOnline=true;engineBadge("online",(data.available_engine_count||0)+" engines detected.");draw();return data;}
+ catch(e){apiOnline=false;engineBadge("offline","Server unavailable: "+e.message+". Browser conversions are still ready.");draw();return null;}
 }
 function progress(done,total){$("#progress").style.width=(total?Math.round(done/total*100):0)+"%";$("#progressLabel").textContent=total?Math.round(done/total*100)+"% complete":"Waiting for files";}
 function drawQuick(){const g=groupOf(queue.length?queue[0].ext:"pdf");$("#quickFormats").innerHTML=(quick[g]||quick.Documents).split(/\s+/).map((x)=>'<button class="format-chip '+(x===target?"selected":"")+'" data-quick="'+x+'">'+x.toUpperCase()+"</button>").join("");}
 function draw(){
+ const needsServer=queue.some((x)=>!localSupports(x.ext,target));
+ const serverReady=Boolean(api&&apiOnline);
+ const blocked=needsServer&&!serverReady;
  $("#fileCount").textContent=queue.length+(queue.length===1?" file":" files");
- $("#clear").disabled=!queue.length||busy;$("#addMore").disabled=busy;$("#convert").disabled=!queue.length||busy;
- $("#convert").textContent=busy?"Converting…":"Convert "+queue.length+(queue.length===1?" file":" files");
- $("#targetLabel").textContent=target.toUpperCase();$("#targetDetail").textContent=queue.length?queue.length+" file(s) will be converted to ."+target:"Choose a file to begin.";
+ $("#clear").disabled=!queue.length||busy;$("#addMore").disabled=busy;$("#convert").disabled=!queue.length||busy||blocked;
+ $("#convert").textContent=busy?"Converting…":blocked?"Connect engine to convert":"Convert "+queue.length+(queue.length===1?" file":" files");
+ $("#convertCaption").textContent=blocked?"This format pair needs the advanced server. Connect it with the Engine button.":needsServer?"Advanced engine connected. Your files will be sent to that server for conversion.":"This selected conversion can run in your browser.";
+ $("#targetLabel").textContent=target.toUpperCase();
+ $("#targetDetail").textContent=!queue.length?"Choose a file to begin.":blocked?"The selected format needs the advanced conversion server.":queue.length+" file(s) will be converted to ."+target;
  drawQuick();
  if(!queue.length){$("#queue").innerHTML='<div class="empty-queue"><div class="empty-icon">▤</div><strong>Your files will appear here</strong><span>Add one or more files to start a conversion.</span></div>';return;}
  $("#queue").innerHTML=queue.map((x)=>{
