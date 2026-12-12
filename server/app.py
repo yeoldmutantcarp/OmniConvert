@@ -32,7 +32,7 @@ FORMAT_GROUPS = {
     "archives": set("zip 7z rar tar gz tgz bz2 xz zst cab iso arj lzh wim deb rpm dmg cpio jar tbz2 txz lzma lzo xpi zipx z taz".split()),
     "fonts": set("ttf otf woff woff2 eot dfont pfa pfb cff pt3 t11 t42 sfd ufo afm".split()),
     "vectors": set("ai eps svg emf wmf cdr cgm dxf dwg stl obj fbx dae 3ds blend gltf glb ply step iges 3mf skp ifc ccx cdt dst exp pcs pes sk sk1 3dm sat sab ipt iam gcode nc sldprt sldasm x_t x_b 3dxml vrml wrl x3d".split()),
-    "data": set("json jsonl xml yaml yml toml ini sql db sqlite parquet avro geojson kml shp proto bin dat log css js ts tsx jsx py java c cpp cs go rs php rb swift ps1 sh wasm sqlitedb db3 duckdb ipynb r rdata rds sas7bdat sav dta mat h5 hdf5 fits fit gpx pbf osm".split()),
+    "data": set("json jsonl ndjson xml yaml yml toml ini sql db sqlite parquet avro geojson kml shp proto bin dat log css js ts tsx jsx py java c cpp cs go rs php rb swift ps1 sh wasm sqlitedb db3 duckdb ipynb r rdata rds sas7bdat sav dta mat h5 hdf5 fits fit gpx pbf osm".split()),
 }
 
 ALL_FORMATS = set().union(*FORMAT_GROUPS.values())
@@ -61,7 +61,7 @@ app.add_middleware(
 
 
 def safe_filename(value: str) -> str:
-    base = Path(value or "upload.bin").name
+    base = Path((value or "upload.bin").replace("\\\\", "/")).name
     cleaned = "".join(ch for ch in base if ch.isalnum() or ch in "._- ")
     cleaned = cleaned.strip(" .")
     return cleaned[:140] or "upload.bin"
@@ -236,112 +236,155 @@ def convert_data(source: Path, destination: Path, src_ext: str, dst_ext: str) ->
 
 
 def convert_with_engine(source: Path, outdir: Path, src_ext: str, dst_ext: str) -> Path:
-    stem = "converted"
-    destination = outdir / f"{stem}.{dst_ext}"
+    """Convert a file using only an engine that can read/write the requested pair."""
+    destination = outdir / f"converted.{dst_ext}"
 
     if src_ext in EXCLUDED_EXECUTABLES:
         raise RuntimeError("Executable and installer formats are not accepted as conversion inputs.")
 
-    # Fast local data conversions do not need external processes.
+    # A same-extension conversion is a lossless copy and never needs an engine.
+    if src_ext == dst_ext:
+        shutil.copyfile(source, destination)
+        return destination
+
     if convert_data(source, destination, src_ext, dst_ext):
         return destination
 
     source_group = next((name for name, values in FORMAT_GROUPS.items() if src_ext in values), "")
     target_group = next((name for name, values in FORMAT_GROUPS.items() if dst_ext in values), "")
+    attempts: list[str] = []
 
-    # Multimedia: FFmpeg reads and writes many container/codec combinations.
+    def attempt(label: str, args: list[str]) -> Optional[Path]:
+        try:
+            if destination.exists():
+                destination.unlink()
+            run_command(args, outdir)
+            if destination.exists() and destination.is_file() and destination.stat().st_size > 0:
+                return destination
+            attempts.append(f"{label}: no output file was produced")
+        except (RuntimeError, OSError) as exc:
+            attempts.append(f"{label}: {str(exc)[-450:]}")
+        return None
+
+    # PDF text extraction is a distinct operation, not a generic Office conversion.
+    if src_ext == "pdf" and dst_ext == "txt" and shutil.which("pdftotext"):
+        result = attempt("Poppler", ["pdftotext", "-layout", str(source), str(destination)])
+        if result:
+            return result
+
+    # FFmpeg is appropriate when at least one side is an audio/video format.
     if source_group in {"audio", "video"} or target_group in {"audio", "video"}:
-        run_command(["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", str(source), str(destination)], outdir)
-        if destination.exists():
-            return destination
+        ffmpeg = shutil.which("ffmpeg")
+        if ffmpeg:
+            args = [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", str(source)]
+            if target_group == "audio":
+                args += ["-vn", "-map", "0:a:0"]
+                if dst_ext == "mp3":
+                    args += ["-c:a", "libmp3lame", "-q:a", "2"]
+            result = attempt("FFmpeg", args + [str(destination)])
+            if result:
+                return result
 
-    # Images: ImageMagick reads/writes a broad range of raster and vector-backed images.
-    if source_group == "images" or target_group == "images":
+    # ImageMagick is tried only for image pairs.
+    if source_group == "images" and target_group == "images":
         magick = shutil.which("magick") or shutil.which("convert")
         if magick:
-            run_command([magick, str(source), str(destination)], outdir)
-            if destination.exists():
-                return destination
+            result = attempt("ImageMagick", [magick, str(source), str(destination)])
+            if result:
+                return result
 
-    # Office formats and many document formats.
-    if source_group in {"documents", "spreadsheets", "presentations"} or target_group in {"documents", "spreadsheets", "presentations"}:
+    # LibreOffice handles many common office document formats.
+    office_groups = {"documents", "spreadsheets", "presentations"}
+    if source_group in office_groups and target_group in office_groups:
         soffice = shutil.which("soffice")
         if soffice:
-            profile = outdir / "lo-profile"
-            run_command(
-                [
-                    soffice,
-                    "--headless",
-                    "-env:UserInstallation=" + profile.as_uri(),
-                    "--convert-to",
-                    dst_ext,
-                    "--outdir",
-                    str(outdir),
-                    str(source),
-                ],
-                outdir,
-            )
-            candidates = list(outdir.glob(f"*.{dst_ext}"))
-            if candidates:
-                return candidates[0]
+            try:
+                if destination.exists():
+                    destination.unlink()
+                profile = outdir / "lo-profile"
+                run_command(
+                    [
+                        soffice,
+                        "--headless",
+                        "-env:UserInstallation=" + profile.as_uri(),
+                        "--convert-to",
+                        dst_ext,
+                        "--outdir",
+                        str(outdir),
+                        str(source),
+                    ],
+                    outdir,
+                )
+                candidates = [p for p in outdir.glob(f"*.{dst_ext}") if p.is_file() and p.stat().st_size > 0]
+                if candidates:
+                    return candidates[0]
+                attempts.append("LibreOffice: no output file was produced")
+            except (RuntimeError, OSError) as exc:
+                attempts.append(f"LibreOffice: {str(exc)[-450:]}")
 
+        pandoc_sources = {"txt", "md", "markdown", "html", "htm", "rst", "adoc", "docx", "odt"}
         pandoc = shutil.which("pandoc")
-        if pandoc and src_ext in {"txt", "md", "markdown", "html", "htm", "rst", "adoc", "docx", "odt"}:
-            run_command([pandoc, str(source), "--output", str(destination)], outdir)
-            if destination.exists():
-                return destination
+        if pandoc and src_ext in pandoc_sources:
+            result = attempt("Pandoc", [pandoc, str(source), "--output", str(destination)])
+            if result:
+                return result
 
-    # Ebook conversions.
-    if source_group == "ebooks" or target_group == "ebooks":
+    # Calibre supports selected ebook pairs; unsupported pairs are reported below.
+    if source_group == "ebooks" and target_group == "ebooks":
         ebook = shutil.which("ebook-convert")
         if ebook:
-            run_command([ebook, str(source), str(destination)], outdir)
-            if destination.exists():
-                return destination
+            result = attempt("Calibre", [ebook, str(source), str(destination)])
+            if result:
+                return result
 
-    # Archive creation. Archive extraction/repacking is deliberately not attempted here.
+    # Archive creation only. This endpoint does not unpack uploaded archives.
     if target_group == "archives" and dst_ext in ARCHIVE_CREATE_TYPES:
         seven = shutil.which("7zz") or shutil.which("7z")
         if seven:
             archive_type = ARCHIVE_CREATE_TYPES[dst_ext]
-            run_command([seven, "a", "-t" + archive_type, str(destination), str(source)], outdir)
-            if destination.exists():
-                return destination
+            result = attempt("7-Zip", [seven, "a", "-t" + archive_type, str(destination), str(source)])
+            if result:
+                return result
 
-    # PDF text extraction and rasterisation.
-    if src_ext == "pdf" and dst_ext == "txt" and shutil.which("pdftotext"):
-        run_command(["pdftotext", str(source), str(destination)], outdir)
-        if destination.exists():
-            return destination
-
-    # Vector and 3D conversion.
-    if source_group == "vectors" or target_group == "vectors":
+    # Inkscape handles selected vector-document conversions.
+    inkscape_pairs = {
+        "svg", "pdf", "png", "eps", "ps", "emf", "wmf"
+    }
+    if src_ext in inkscape_pairs and dst_ext in inkscape_pairs:
         inkscape = shutil.which("inkscape")
-        if inkscape and dst_ext in {"svg", "pdf", "png", "eps"}:
-            run_command([inkscape, str(source), "--export-filename=" + str(destination)], outdir)
-            if destination.exists():
-                return destination
+        if inkscape:
+            result = attempt("Inkscape", [inkscape, str(source), "--export-filename=" + str(destination)])
+            if result:
+                return result
 
+    # Assimp converts a narrower set of 3D model formats.
+    assimp_formats = {"stl", "obj", "fbx", "dae", "3ds", "ply", "gltf", "glb", "blend"}
+    if src_ext in assimp_formats and dst_ext in assimp_formats:
         assimp = shutil.which("assimp")
-        if assimp and src_ext in {"stl", "obj", "fbx", "dae", "3ds", "ply", "gltf", "glb", "blend"}:
-            run_command([assimp, "export", str(source), str(destination)], outdir)
-            if destination.exists():
-                return destination
+        if assimp:
+            result = attempt("Assimp", [assimp, "export", str(source), str(destination)])
+            if result:
+                return result
 
-    # Fonts, using FontForge when that format is supported by the installed build.
-    if source_group == "fonts" or target_group == "fonts":
+    # FontForge is used only for font-to-font conversions.
+    if source_group == "fonts" and target_group == "fonts":
         fontforge = shutil.which("fontforge")
         if fontforge:
             script = 'Open($1); Generate($2);'
-            run_command([fontforge, "-lang=ff", "-c", script, str(source), str(destination)], outdir)
-            if destination.exists():
-                return destination
+            result = attempt("FontForge", [fontforge, "-lang=ff", "-c", script, str(source), str(destination)])
+            if result:
+                return result
 
+    if attempts:
+        details = " | ".join(attempts[-4:])
+        raise RuntimeError(
+            f"{src_ext.upper()} to {dst_ext.upper()} could not be completed. "
+            f"The available converters reported: {details}"
+        )
     raise RuntimeError(
-        f"No installed engine can currently convert {src_ext.upper()} to {dst_ext.upper()}. "
-        "Some formats are readable but not writable, and not every pair is compatible."
+        f"{src_ext.upper()} to {dst_ext.upper()} is not supported by the installed conversion engines. "
+        "The file extension is listed, but this conversion pair may not be compatible."
     )
-
 
 @app.get("/api/health")
 async def health():
